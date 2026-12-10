@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"p2r/src/conf"
 	"p2r/src/logger"
@@ -14,8 +15,18 @@ var (
 func main() {
 	parseArgs()
 
-	// Initialize logger with zero dependencies
-	lg = logger.NewLogger(cli.LogLevel, cli.LogFile, cli.LogNoColors)
+	// Initialize logger with zero dependencies. Colours follow the terminal
+	// (honouring NO_COLOR) unless disabled on the command line.
+	colorMode := "auto"
+	if cli.LogNoColors {
+		colorMode = "never"
+	}
+	var err error
+	lg, err = logger.NewLogger(cli.LogLevel, cli.LogFile, false, colorMode)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "can't initialize logger: %v\n", err)
+		os.Exit(1)
+	}
 	defer lg.Close() // Ensure file handle is closed on exit
 
 	// Build configuration
