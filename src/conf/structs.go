@@ -19,5 +19,4 @@ type SyncStep struct {
 // ExecCommand represents a command to be executed.
 type ExecCommand struct {
 	Cmd []string
-	Err []error
 }

@@ -13,7 +13,6 @@ const (
 	ActionPull    = "pull"
 	ActionPush    = "push"
 	ActionCmd     = "cmd"
-	ActionInfo    = "info"
 	ActionInit    = "init"
 	ActionVersion = "version"
 )
@@ -23,8 +22,10 @@ const (
 	LogLevelTrace = "trace"
 	LogLevelDebug = "debug"
 	LogLevelInfo  = "info"
+	LogLevelWarn  = "warn"
 	LogLevelError = "error"
+	LogLevelFatal = "fatal"
 )
 
 // Log level validation message.
-const LogLevelEnum = LogLevelTrace + "," + LogLevelDebug + "," + LogLevelInfo + "," + LogLevelError
+const LogLevelEnum = LogLevelTrace + "," + LogLevelDebug + "," + LogLevelInfo + "," + LogLevelWarn + "," + LogLevelError + "," + LogLevelFatal

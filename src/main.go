@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -13,7 +14,14 @@ var (
 )
 
 func main() {
-	parseArgs()
+	os.Exit(run(os.Args[1:]))
+}
+
+// run executes the CLI and returns the process exit status. Fatal failures are
+// logged without exiting, so the status can be tested in process; main owns the
+// actual exit.
+func run(args []string) int {
+	parseArgs(args)
 
 	// Initialize logger with zero dependencies. Colours follow the terminal
 	// (honouring NO_COLOR) unless disabled on the command line.
@@ -25,7 +33,7 @@ func main() {
 	lg, err = logger.NewLogger(cli.LogLevel, cli.LogFile, false, colorMode)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "can't initialize logger: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer lg.Close() // Ensure file handle is closed on exit
 
@@ -41,33 +49,48 @@ func main() {
 
 	// Log startup information
 	lg.Info("starting "+AppName, map[string]interface{}{
-		"config":    cfg.ConfigFile,
-		"action":    cfg.Action,
-		"dry-run":   cli.PrintOnly,
-		"log-level": cli.LogLevel,
+		"config":     cfg.ConfigFile,
+		"action":     cfg.Action,
+		"print-only": cli.PrintOnly,
+		"log-level":  cli.LogLevel,
 	})
 
 	// Handle different command modes
 	if cli.Cmd.List {
-		cfg.ListAvailableCommands()
-		return
+		if err := cfg.ListAvailableCommands(); err != nil {
+			cfg.Lg.FatalRecord("listing commands failed", map[string]interface{}{"error": err})
+			return 1
+		}
+		return 0
 	}
 
 	switch cfg.Action {
 	case ActionInit:
-		conf.InitExample(cli.Config, lg)
-		return
-
-	case ActionVersion:
-		printBuildTags(BUILDTAGS)
-		return
+		if err := conf.InitExample(cli.Config, lg); err != nil {
+			cfg.Lg.FatalRecord("init failed", map[string]interface{}{"error": err})
+			return 1
+		}
+		return 0
 
 	default:
 		// Execute the action
 		if err := executeAction(cfg); err != nil {
-			cfg.Lg.Fatal("execution failed", map[string]interface{}{"error": err})
+			// A failed command keeps its exit status; everything else exits 1.
+			code := failureCode(err)
+			cfg.Lg.FatalRecord("execution failed", map[string]interface{}{"error": err})
+			return code
 		}
 	}
+	return 0
+}
+
+// failureCode maps an execution error to the process exit status.
+func failureCode(err error) int {
+	var cmdErr *conf.CommandError
+	if errors.As(err, &cmdErr) && cmdErr.ExitCode > 0 {
+		return cmdErr.ExitCode
+	}
+	return 1
 }
 
 // executeAction handles the main execution flow for push/pull/cmd actions.
@@ -85,7 +108,7 @@ func executeAction(cfg *conf.Config) error {
 
 	switch cfg.Action {
 	case ActionPull, ActionPush:
-		commands = buildSyncCommands(configContent, cfg.Action, cfg.RsyncDryRun)
+		commands = buildSyncCommands(configContent, cfg.Action)
 
 	case ActionCmd:
 		if cfg.SubAction == "" {
@@ -104,12 +127,12 @@ func executeAction(cfg *conf.Config) error {
 	}
 
 	// Execute commands
-	err = cfg.Executor.ExecuteCommands(commands, cfg.DryRun, cfg.RsyncDryRun)
+	err = cfg.Executor.ExecuteCommands(commands, cfg.RsyncDryRun)
 	return err
 }
 
 // buildSyncCommands builds the command list for pull/push actions.
-func buildSyncCommands(configContent conf.ConfigContent, action string, rsyncDryRun bool) []conf.ExecCommand {
+func buildSyncCommands(configContent conf.ConfigContent, action string) []conf.ExecCommand {
 	var commands []conf.ExecCommand
 
 	for _, step := range configContent.SyncSteps {
@@ -124,11 +147,6 @@ func buildSyncCommands(configContent conf.ConfigContent, action string, rsyncDry
 		// Build command base
 		cmdBase := make([]string, len(step.Cmd))
 		copy(cmdBase, step.Cmd)
-
-		// Add --dry-run flag for rsync if enabled
-		if rsyncDryRun && len(cmdBase) > 0 && cmdBase[0] == "rsync" {
-			cmdBase = append(cmdBase, "--dry-run")
-		}
 
 		// Create cross-product of sources × targets
 		for _, source := range sources {

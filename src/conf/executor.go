@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -26,55 +27,71 @@ func NewExecutor(lg *logger.Logger, printOnly bool, action string) *Executor {
 	}
 }
 
-// ExecuteCommands runs a list of commands.
+// CommandError reports a command that failed, carrying the child's exit status
+// so the caller can propagate it.
+type CommandError struct {
+	Index    int
+	ExitCode int
+	Err      error
+}
+
+func (e *CommandError) Error() string {
+	return fmt.Sprintf("command %d failed: %v", e.Index, e.Err)
+}
+
+func (e *CommandError) Unwrap() error {
+	return e.Err
+}
+
+// ExecuteCommands runs a list of commands, or previews them in print-only mode.
 // Returns immediately on the first command failure to fail fast.
-func (e *Executor) ExecuteCommands(commands []ExecCommand, dryRun bool, rsyncDryRun bool) error {
+func (e *Executor) ExecuteCommands(commands []ExecCommand, rsyncDryRun bool) error {
 	if len(commands) == 0 {
 		e.Lg.Error("no commands to execute", nil)
 		return fmt.Errorf("no commands provided")
 	}
 
 	for i, cmd := range commands {
-		// Apply dry-run flag for rsync if enabled
+		// Apply dry-run flag for rsync if enabled. It is inserted behind the
+		// binary so the rsync options stay in front of the paths, and this is
+		// the only place that adds it.
 		cmdCopy := make([]string, len(cmd.Cmd))
 		copy(cmdCopy, cmd.Cmd)
 
-		if rsyncDryRun && len(cmdCopy) > 0 && cmdCopy[0] == "rsync" {
-			cmdCopy = append(cmdCopy, "--dry-run")
+		if rsyncDryRun && len(cmdCopy) > 0 && filepath.Base(cmdCopy[0]) == "rsync" {
+			cmdCopy = append([]string{cmdCopy[0], "--dry-run"}, cmdCopy[1:]...)
 		}
 
-		if len(cmd.Err) > 0 {
-			for _, err := range cmd.Err {
-				e.Lg.Warn("skipping command with errors", map[string]interface{}{
-					"index": i,
-					"cmd":   fmt.Sprintf("%+v", cmd.Cmd),
-					"error": err,
-				})
-			}
-			continue
-		}
-
-		if _, exitCode, err := e.runCommand(cmdCopy); err != nil {
+		if exitCode, err := e.runCommand(cmdCopy); err != nil {
 			e.Lg.Error("command execution failed", map[string]interface{}{
 				"index":     i,
 				"cmd":       fmt.Sprintf("%+v", cmdCopy),
 				"exit_code": exitCode,
 				"error":     err,
 				"action":    e.Action,
-				"dry_run":   dryRun,
 			})
-			return fmt.Errorf("command %d failed: %w", i, err)
+			return &CommandError{Index: i, ExitCode: exitCode, Err: err}
 		}
 	}
 
 	return nil
 }
 
-// runCommand executes a single command.
-// Output streams directly to stdout; no buffering to avoid memory issues with large outputs.
-func (e *Executor) runCommand(cmdArr []string) ([]byte, int, error) {
+// runCommand executes a single command. In print-only mode it reports the
+// command instead of running it. Output streams directly to stdout; no
+// buffering to avoid memory issues with large outputs.
+func (e *Executor) runCommand(cmdArr []string) (int, error) {
 	if len(cmdArr) == 0 {
-		return nil, 0, fmt.Errorf("empty command array")
+		return 0, fmt.Errorf("empty command array")
+	}
+
+	if e.PrintOnly {
+		e.Lg.Info("would execute command", map[string]interface{}{
+			"action": e.Action,
+			"cmd":    fmt.Sprintf("%+v", cmdArr),
+		})
+		fmt.Fprintf(os.Stdout, "WOULD EXECUTE: %s\n", strings.Join(cmdArr, " "))
+		return 0, nil
 	}
 
 	e.Lg.Info("executing command", map[string]interface{}{
@@ -82,16 +99,10 @@ func (e *Executor) runCommand(cmdArr []string) ([]byte, int, error) {
 		"cmd":    fmt.Sprintf("%+v", cmdArr),
 	})
 
-	if e.PrintOnly {
-		output := fmt.Sprintf("WOULD EXECUTE: %s %s\n",
-			cmdArr[0],
-			strings.Join(cmdArr[1:], " "))
-		return []byte(output), 0, nil
-	}
-
 	cmd := exec.Command(cmdArr[0], cmdArr[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// ChildOutputs keeps stdout parseable when the logger writes JSON there.
+	// With text logging it simply returns the standard streams.
+	cmd.Stdout, cmd.Stderr = e.Lg.ChildOutputs()
 
 	err := cmd.Run()
 	var exitCode int
@@ -107,7 +118,7 @@ func (e *Executor) runCommand(cmdArr []string) ([]byte, int, error) {
 			"error":  err,
 			"exit":   exitCode,
 		})
-		return nil, exitCode, err
+		return exitCode, err
 	}
 
 	e.Lg.Debug("command completed successfully", map[string]interface{}{
@@ -116,7 +127,7 @@ func (e *Executor) runCommand(cmdArr []string) ([]byte, int, error) {
 		"exit":   exitCode,
 	})
 
-	return nil, exitCode, nil
+	return exitCode, nil
 }
 
 // ListCommands displays all available commands from config.

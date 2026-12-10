@@ -14,15 +14,16 @@ var (
 	BUILDTAGS string
 )
 
-var cli struct {
-	Action      string `kong:"-" enum:"pull,push,cmd,info" default:"info"`
+// cliOptions is the parsed command line. parseArgs zeroes it before every
+// parse, so repeated parses do not inherit values from earlier ones.
+type cliOptions struct {
+	Action      string `kong:"-"`
 	Config      string `help:"config file" default:"${configFile}" short:"c"`
 	PrintOnly   bool   `help:"only print commands what would have been executed" short:"p"`
 	RsyncDryRun bool   `help:"enable rsync dry runs" short:"n"`
 	LogFile     string `help:"log file" default:"/dev/stdout"`
-	LogLevel    string `help:"log level, can be: [${enum}]" default:"info" enum:"trace,debug,info,error"`
+	LogLevel    string `help:"log level, can be: [${enum}]" default:"info" enum:"trace,debug,info,warn,error,fatal"`
 	LogNoColors bool   `help:"disable output colours, print plain text"`
-	VersionFlag bool   `help:"display version" short:"V"`
 
 	Pull struct {
 	} `cmd:"" help:"list files matching the criteria"`
@@ -41,9 +42,12 @@ var cli struct {
 	Version struct{} `cmd:"" help:"display version"`
 }
 
-func parseArgs() {
+var cli cliOptions
+
+func parseArgs(args []string) {
 	curdir := pwd()
-	ctx := kong.Parse(&cli,
+	cli = cliOptions{}
+	parser, err := kong.New(&cli,
 		kong.Name(AppName),
 		kong.Description(AppDescription),
 		kong.UsageOnError(),
@@ -58,8 +62,13 @@ func parseArgs() {
 			"enum":       LogLevelEnum,
 		},
 	)
+	if err != nil {
+		// The grammar is static, so a failure here is a programming error.
+		panic(err)
+	}
+	ctx, err := parser.Parse(args)
+	parser.FatalIfErrorf(err)
 	_ = ctx.Run()
-	// ctx.FatalIfErrorf(err)
 	cli.Action = strings.Split(ctx.Command(), " ")[0]
 	if cli.Action == ActionVersion {
 		printBuildTags(BUILDTAGS)
@@ -68,6 +77,11 @@ func parseArgs() {
 }
 
 func printBuildTags(buildtags string) {
+	if strings.TrimSpace(buildtags) == "" {
+		// Untagged development builds still report something useful.
+		fmt.Printf("%s %s\n", AppName, AppVersion)
+		return
+	}
 	regexp, _ := regexp.Compile(`({|}|,)`)
 	s := regexp.ReplaceAllString(buildtags, "\n")
 	s = strings.Replace(s, "_subversion: ", "Version: "+AppVersion+".", -1)

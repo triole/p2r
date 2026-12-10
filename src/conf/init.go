@@ -41,11 +41,11 @@ func pathExists(path string) (bool, error) {
 }
 
 // ListAvailableCommands displays all available commands from config.
-func (cfg *Config) ListAvailableCommands() {
+func (cfg *Config) ListAvailableCommands() error {
 	configContent, err := cfg.Load()
 	if err != nil {
-		cfg.Lg.Error("failed to load config", map[string]interface{}{"error": err})
-		return
+		return err
 	}
 	cfg.Executor.ListCommands(configContent)
+	return nil
 }

@@ -799,10 +799,10 @@ func (l *Logger) Fatal(msg string, fields map[string]any) {
 	l.FatalCode(1, msg, fields)
 }
 
-// FatalCode logs a message at fatal level, flushes, and exits with code. The
-// exit happens even when the fatal level would be filtered out. The code is
-// passed to os.Exit; on Unix it is truncated to 0-255.
-func (l *Logger) FatalCode(code int, msg string, fields map[string]any) {
+// FatalRecord logs a message at fatal level, flushes, and closes the log
+// without exiting. Callers that own the process exit can report a fatal
+// failure and then return their own status.
+func (l *Logger) FatalRecord(msg string, fields map[string]any) {
 	show := l.shows(FatalLevel)
 	var rec record
 	if show {
@@ -834,6 +834,13 @@ func (l *Logger) FatalCode(code int, msg string, fields map[string]any) {
 	if err := syncClose(file); err != nil {
 		l.notice("logger close failed: %v", err)
 	}
+}
+
+// FatalCode logs a message at fatal level, flushes, and exits with code. The
+// exit happens even when the fatal level would be filtered out. The code is
+// passed to os.Exit; on Unix it is truncated to 0-255.
+func (l *Logger) FatalCode(code int, msg string, fields map[string]any) {
+	l.FatalRecord(msg, fields)
 	l.exitFunc()(code)
 }
 

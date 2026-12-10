@@ -59,9 +59,9 @@ Flags:
                                   executed
   -n, --rsync-dry-run             enable rsync dry runs
       --log-file="/dev/stdout"    log file
-      --log-level="info"          log level, can be: [trace,debug,info,error]
+      --log-level="info"          log level, can be:
+                                  [trace,debug,info,warn,error,fatal]
       --log-no-colors             disable output colours, print plain text
-  -V, --version-flag              display version
 
 Commands:
   pull       list files matching the criteria
