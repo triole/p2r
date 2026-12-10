@@ -63,7 +63,7 @@ func TestVersionCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("version command failed: %v\n%s", err, out)
 	}
-	if got := strings.TrimSpace(string(out)); !strings.Contains(got, AppName+" "+AppVersion) {
+	if got := strings.TrimSpace(string(out)); got != AppName+" "+AppVersion {
 		t.Fatalf("version output = %q, want %q", got, AppName+" "+AppVersion)
 	}
 }

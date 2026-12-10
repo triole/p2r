@@ -13,10 +13,10 @@ import (
 	"p2r/src/logger"
 )
 
-// newTestLogger returns a logger writing into a buffer, plus that buffer.
+// newTestLogger returns a JSON logger writing into a buffer, plus that buffer.
 func newTestLogger(t *testing.T) (*logger.Logger, *bytes.Buffer) {
 	t.Helper()
-	lg, err := logger.NewLogger("info", "stdout", false, "never")
+	lg, err := logger.NewLogger("info", "stdout", true, "never")
 	if err != nil {
 		t.Fatalf("create logger: %v", err)
 	}
@@ -24,6 +24,29 @@ func newTestLogger(t *testing.T) (*logger.Logger, *bytes.Buffer) {
 	lg.SetOutput(&buf)
 	t.Cleanup(func() { _ = lg.Close() })
 	return lg, &buf
+}
+
+// previewCommands returns the command field of every "would execute command"
+// record in the JSON log buffer.
+func previewCommands(t *testing.T, buf *bytes.Buffer) []string {
+	t.Helper()
+	var commands []string
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record struct {
+			Msg string `json:"msg"`
+			Cmd string `json:"cmd"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line is not JSON: %q: %v", line, err)
+		}
+		if record.Msg == "would execute command" {
+			commands = append(commands, record.Cmd)
+		}
+	}
+	return commands
 }
 
 // captureStdout runs fn with os.Stdout redirected and returns what it wrote.
@@ -67,9 +90,9 @@ func TestExecuteCommandsPrintOnlyDoesNotExecute(t *testing.T) {
 	if out != "" {
 		t.Fatalf("print-only wrote to stdout: %q", out)
 	}
-	if logged := logs.String(); !strings.Contains(logged, "would execute command") ||
-		!strings.Contains(logged, "p2r-nonexistent-binary") {
-		t.Fatalf("log %q does not report the previewed command", logged)
+	commands := previewCommands(t, logs)
+	if len(commands) != 1 || commands[0] != "[p2r-nonexistent-binary]" {
+		t.Fatalf("previewed commands = %q, want one [p2r-nonexistent-binary]", commands)
 	}
 }
 
@@ -81,13 +104,16 @@ func TestExecuteCommandsRsyncDryRunAddedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	logged := logs.String()
-	if got := strings.Count(logged, "--dry-run"); got != 1 {
-		t.Fatalf("expected one --dry-run, got %d in %q", got, logged)
+	commands := previewCommands(t, logs)
+	if len(commands) != 1 {
+		t.Fatalf("previewed commands = %q, want exactly one", commands)
 	}
-	want := "cmd=[rsync --dry-run -av src dst]"
-	if !strings.Contains(logged, want) {
-		t.Fatalf("log %q does not contain %q", logged, want)
+	want := "[rsync --dry-run -av src dst]"
+	if commands[0] != want {
+		t.Fatalf("previewed command = %q, want %q", commands[0], want)
+	}
+	if got := strings.Count(commands[0], "--dry-run"); got != 1 {
+		t.Fatalf("expected one --dry-run, got %d in %q", got, commands[0])
 	}
 }
 
@@ -99,9 +125,9 @@ func TestExecuteCommandsRsyncDryRunMatchesAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	want := "cmd=[/usr/bin/rsync --dry-run -av src dst]"
-	if logged := logs.String(); !strings.Contains(logged, want) {
-		t.Fatalf("log %q does not contain %q", logged, want)
+	commands := previewCommands(t, logs)
+	if len(commands) != 1 || commands[0] != "[/usr/bin/rsync --dry-run -av src dst]" {
+		t.Fatalf("previewed commands = %q, want [/usr/bin/rsync --dry-run -av src dst]", commands)
 	}
 }
 
