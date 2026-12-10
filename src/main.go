@@ -21,7 +21,9 @@ func main() {
 // logged without exiting, so the status can be tested in process; main owns the
 // actual exit.
 func run(args []string) int {
-	parseArgs(args)
+	if stop, code := parseArgs(args); stop {
+		return code
+	}
 
 	// Initialize logger with zero dependencies. Colours follow the terminal
 	// (honouring NO_COLOR) unless disabled on the command line.

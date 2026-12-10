@@ -48,37 +48,62 @@ func TestPrintBuildTagsTagged(t *testing.T) {
 	}
 }
 
-// TestVersionCommand runs the version command in a child process because
-// parseArgs exits after printing the version.
+// TestVersionCommand exercises the version path in process. The expected text
+// comes from printBuildTags, so tagged test builds compare correctly.
 func TestVersionCommand(t *testing.T) {
-	if os.Getenv("P2R_TEST_VERSION") == "1" {
-		os.Args = []string{"p2r", "version"}
-		main()
-		return
+	var code int
+	out := captureStdout(t, func() {
+		code = run([]string{"version"})
+	})
+	if code != 0 {
+		t.Fatalf("run(version) = %d, want 0", code)
 	}
-
-	cmd := exec.Command(os.Args[0], "-test.run=^TestVersionCommand$")
-	cmd.Env = append(os.Environ(), "P2R_TEST_VERSION=1")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("version command failed: %v\n%s", err, out)
-	}
-	if got := strings.TrimSpace(string(out)); got != AppName+" "+AppVersion {
-		t.Fatalf("version output = %q, want %q", got, AppName+" "+AppVersion)
+	want := captureStdout(t, func() { printBuildTags(BUILDTAGS) })
+	if out != want {
+		t.Fatalf("version output = %q, want %q", out, want)
 	}
 }
 
-// captureStdout runs fn with os.Stdout redirected and returns what it wrote.
-func captureStdout(t *testing.T, fn func()) string {
+func TestRunUsageErrorReturnsExitCode(t *testing.T) {
+	var code int
+	captureStdout(t, func() {
+		captureStderr(t, func() {
+			code = run([]string{"not-a-command"})
+		})
+	})
+	if code != 80 {
+		t.Fatalf("run(not-a-command) = %d, want 80", code)
+	}
+}
+
+func TestHelpDoesNotExecuteCommand(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "p2r.yaml")
+	var code int
+	captureStdout(t, func() {
+		captureStderr(t, func() {
+			code = run([]string{"init", "-c", configPath, "--help"})
+		})
+	})
+	if code != 0 {
+		t.Fatalf("run(init --help) = %d, want 0", code)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("init created config during --help: %v", err)
+	}
+}
+
+// captureStream runs fn with a standard stream redirected and returns what it
+// wrote.
+func captureStream(t *testing.T, stream **os.File, fn func()) string {
 	t.Helper()
 	read, write, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("create pipe: %v", err)
 	}
-	original := os.Stdout
-	os.Stdout = write
+	original := *stream
+	*stream = write
 	t.Cleanup(func() {
-		os.Stdout = original
+		*stream = original
 		_ = read.Close()
 		_ = write.Close()
 	})
@@ -93,6 +118,16 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("read pipe: %v", err)
 	}
 	return string(data)
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	return captureStream(t, &os.Stdout, fn)
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	return captureStream(t, &os.Stderr, fn)
 }
 
 // runWithArgs invokes run with argv and returns its status plus the log file.

@@ -55,8 +55,7 @@ Flags:
   -h, --help                      Show context-sensitive help.
   -c, --config="$(pwd)/p2r.yaml"
                                   config file
-  -p, --print-only                only print commands what would have been
-                                  executed
+  -p, --print-only                log commands instead of executing them
   -n, --rsync-dry-run             enable rsync dry runs
       --log-file="/dev/stdout"    log file
       --log-level="info"          log level, can be:

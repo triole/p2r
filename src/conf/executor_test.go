@@ -26,27 +26,46 @@ func newTestLogger(t *testing.T) (*logger.Logger, *bytes.Buffer) {
 	return lg, &buf
 }
 
-// previewCommands returns the command field of every "would execute command"
-// record in the JSON log buffer.
-func previewCommands(t *testing.T, buf *bytes.Buffer) []string {
+// previewRecord is the subset of a JSON log record the executor tests inspect.
+type previewRecord struct {
+	Level  string `json:"level"`
+	Action string `json:"action"`
+	Msg    string `json:"msg"`
+	Cmd    string `json:"cmd"`
+}
+
+// previewRecords returns every "would execute command" record in the buffer.
+func previewRecords(t *testing.T, buf *bytes.Buffer) []previewRecord {
 	t.Helper()
-	var commands []string
+	var records []previewRecord
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		if line == "" {
 			continue
 		}
-		var record struct {
-			Msg string `json:"msg"`
-			Cmd string `json:"cmd"`
-		}
+		var record previewRecord
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("log line is not JSON: %q: %v", line, err)
 		}
 		if record.Msg == "would execute command" {
-			commands = append(commands, record.Cmd)
+			records = append(records, record)
 		}
 	}
-	return commands
+	return records
+}
+
+// assertPreview checks the single preview record and the fields that keep it
+// visible at the default level.
+func assertPreview(t *testing.T, buf *bytes.Buffer, wantCmd string) previewRecord {
+	t.Helper()
+	records := previewRecords(t, buf)
+	if len(records) != 1 {
+		t.Fatalf("preview records = %+v, want exactly one", records)
+	}
+	record := records[0]
+	if record.Level != "info" || record.Action != "push" || record.Cmd != wantCmd {
+		t.Fatalf("preview record = %+v, want level=info action=push cmd=%q", record, wantCmd)
+	}
+	return record
 }
 
 // captureStdout runs fn with os.Stdout redirected and returns what it wrote.
@@ -90,10 +109,7 @@ func TestExecuteCommandsPrintOnlyDoesNotExecute(t *testing.T) {
 	if out != "" {
 		t.Fatalf("print-only wrote to stdout: %q", out)
 	}
-	commands := previewCommands(t, logs)
-	if len(commands) != 1 || commands[0] != "[p2r-nonexistent-binary]" {
-		t.Fatalf("previewed commands = %q, want one [p2r-nonexistent-binary]", commands)
-	}
+	assertPreview(t, logs, "[p2r-nonexistent-binary]")
 }
 
 func TestExecuteCommandsRsyncDryRunAddedOnce(t *testing.T) {
@@ -104,16 +120,10 @@ func TestExecuteCommandsRsyncDryRunAddedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	commands := previewCommands(t, logs)
-	if len(commands) != 1 {
-		t.Fatalf("previewed commands = %q, want exactly one", commands)
-	}
 	want := "[rsync --dry-run -av src dst]"
-	if commands[0] != want {
-		t.Fatalf("previewed command = %q, want %q", commands[0], want)
-	}
-	if got := strings.Count(commands[0], "--dry-run"); got != 1 {
-		t.Fatalf("expected one --dry-run, got %d in %q", got, commands[0])
+	record := assertPreview(t, logs, want)
+	if got := strings.Count(record.Cmd, "--dry-run"); got != 1 {
+		t.Fatalf("expected one --dry-run, got %d in %q", got, record.Cmd)
 	}
 }
 
@@ -125,10 +135,7 @@ func TestExecuteCommandsRsyncDryRunMatchesAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	commands := previewCommands(t, logs)
-	if len(commands) != 1 || commands[0] != "[/usr/bin/rsync --dry-run -av src dst]" {
-		t.Fatalf("previewed commands = %q, want [/usr/bin/rsync --dry-run -av src dst]", commands)
-	}
+	assertPreview(t, logs, "[/usr/bin/rsync --dry-run -av src dst]")
 }
 
 func TestExecuteCommandsRunsCommand(t *testing.T) {
