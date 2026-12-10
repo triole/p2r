@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,16 +13,17 @@ import (
 	"p2r/src/logger"
 )
 
-// newTestLogger returns a quiet logger that discards its own records.
-func newTestLogger(t *testing.T) *logger.Logger {
+// newTestLogger returns a logger writing into a buffer, plus that buffer.
+func newTestLogger(t *testing.T) (*logger.Logger, *bytes.Buffer) {
 	t.Helper()
 	lg, err := logger.NewLogger("info", "stdout", false, "never")
 	if err != nil {
 		t.Fatalf("create logger: %v", err)
 	}
-	lg.SetOutput(io.Discard)
+	var buf bytes.Buffer
+	lg.SetOutput(&buf)
 	t.Cleanup(func() { _ = lg.Close() })
-	return lg
+	return lg, &buf
 }
 
 // captureStdout runs fn with os.Stdout redirected and returns what it wrote.
@@ -51,7 +53,8 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestExecuteCommandsPrintOnlyDoesNotExecute(t *testing.T) {
-	e := NewExecutor(newTestLogger(t), true, "push")
+	lg, logs := newTestLogger(t)
+	e := NewExecutor(lg, true, "push")
 
 	var err error
 	out := captureStdout(t, func() {
@@ -61,44 +64,44 @@ func TestExecuteCommandsPrintOnlyDoesNotExecute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	want := "WOULD EXECUTE: p2r-nonexistent-binary"
-	if !strings.Contains(out, want) {
-		t.Fatalf("output %q does not contain %q", out, want)
+	if out != "" {
+		t.Fatalf("print-only wrote to stdout: %q", out)
+	}
+	if logged := logs.String(); !strings.Contains(logged, "would execute command") ||
+		!strings.Contains(logged, "p2r-nonexistent-binary") {
+		t.Fatalf("log %q does not report the previewed command", logged)
 	}
 }
 
 func TestExecuteCommandsRsyncDryRunAddedOnce(t *testing.T) {
-	e := NewExecutor(newTestLogger(t), true, "push")
+	lg, logs := newTestLogger(t)
+	e := NewExecutor(lg, true, "push")
 
-	var err error
-	out := captureStdout(t, func() {
-		err = e.ExecuteCommands([]ExecCommand{{Cmd: []string{"rsync", "-av", "src", "dst"}}}, true)
-	})
+	err := e.ExecuteCommands([]ExecCommand{{Cmd: []string{"rsync", "-av", "src", "dst"}}}, true)
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	if got := strings.Count(out, "--dry-run"); got != 1 {
-		t.Fatalf("expected one --dry-run, got %d in %q", got, out)
+	logged := logs.String()
+	if got := strings.Count(logged, "--dry-run"); got != 1 {
+		t.Fatalf("expected one --dry-run, got %d in %q", got, logged)
 	}
-	want := "WOULD EXECUTE: rsync --dry-run -av src dst"
-	if !strings.Contains(out, want) {
-		t.Fatalf("output %q does not contain %q", out, want)
+	want := "cmd=[rsync --dry-run -av src dst]"
+	if !strings.Contains(logged, want) {
+		t.Fatalf("log %q does not contain %q", logged, want)
 	}
 }
 
 func TestExecuteCommandsRsyncDryRunMatchesAbsolutePath(t *testing.T) {
-	e := NewExecutor(newTestLogger(t), true, "push")
+	lg, logs := newTestLogger(t)
+	e := NewExecutor(lg, true, "push")
 
-	var err error
-	out := captureStdout(t, func() {
-		err = e.ExecuteCommands([]ExecCommand{{Cmd: []string{"/usr/bin/rsync", "-av", "src", "dst"}}}, true)
-	})
+	err := e.ExecuteCommands([]ExecCommand{{Cmd: []string{"/usr/bin/rsync", "-av", "src", "dst"}}}, true)
 	if err != nil {
 		t.Fatalf("print-only returned error: %v", err)
 	}
-	want := "WOULD EXECUTE: /usr/bin/rsync --dry-run -av src dst"
-	if !strings.Contains(out, want) {
-		t.Fatalf("output %q does not contain %q", out, want)
+	want := "cmd=[/usr/bin/rsync --dry-run -av src dst]"
+	if logged := logs.String(); !strings.Contains(logged, want) {
+		t.Fatalf("log %q does not contain %q", logged, want)
 	}
 }
 
@@ -107,7 +110,8 @@ func TestExecuteCommandsRunsCommand(t *testing.T) {
 	if err != nil {
 		t.Skip("echo not available in PATH")
 	}
-	e := NewExecutor(newTestLogger(t), false, "push")
+	lg, _ := newTestLogger(t)
+	e := NewExecutor(lg, false, "push")
 
 	var runErr error
 	out := captureStdout(t, func() {
@@ -126,7 +130,8 @@ func TestExecuteCommandsPropagatesExitCode(t *testing.T) {
 	if err != nil {
 		t.Skip("sh not available in PATH")
 	}
-	e := NewExecutor(newTestLogger(t), false, "push")
+	lg, _ := newTestLogger(t)
+	e := NewExecutor(lg, false, "push")
 
 	runErr := e.ExecuteCommands([]ExecCommand{{Cmd: []string{shell, "-c", "exit 7"}}}, false)
 	var cmdErr *CommandError

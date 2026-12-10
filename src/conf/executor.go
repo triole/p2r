@@ -2,10 +2,8 @@ package conf
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"p2r/src/logger"
@@ -77,9 +75,9 @@ func (e *Executor) ExecuteCommands(commands []ExecCommand, rsyncDryRun bool) err
 	return nil
 }
 
-// runCommand executes a single command. In print-only mode it reports the
-// command instead of running it. Output streams directly to stdout; no
-// buffering to avoid memory issues with large outputs.
+// runCommand executes a single command. In print-only mode it logs the command
+// instead of running it. Output streams directly to stdout; no buffering to
+// avoid memory issues with large outputs.
 func (e *Executor) runCommand(cmdArr []string) (int, error) {
 	if len(cmdArr) == 0 {
 		return 0, fmt.Errorf("empty command array")
@@ -90,7 +88,6 @@ func (e *Executor) runCommand(cmdArr []string) (int, error) {
 			"action": e.Action,
 			"cmd":    fmt.Sprintf("%+v", cmdArr),
 		})
-		fmt.Fprintf(os.Stdout, "WOULD EXECUTE: %s\n", strings.Join(cmdArr, " "))
 		return 0, nil
 	}
 
