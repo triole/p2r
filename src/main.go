@@ -115,7 +115,10 @@ func executeAction(cfg *conf.Config) error {
 
 	switch cfg.Action {
 	case ActionPull, ActionPush:
-		commands = buildSyncCommands(configContent, cfg.Action)
+		commands, err = buildSyncCommands(configContent, cfg.Action)
+		if err != nil {
+			return err
+		}
 
 	case ActionCmd:
 		if cfg.SubAction == "" {
@@ -138,11 +141,20 @@ func executeAction(cfg *conf.Config) error {
 	return err
 }
 
-// buildSyncCommands builds the command list for pull/push actions.
-func buildSyncCommands(configContent conf.ConfigContent, action string) []conf.ExecCommand {
+// buildSyncCommands builds the command list for pull/push actions. A step's
+// precmd runs before its sync commands and its postcmd after them.
+func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.ExecCommand, error) {
 	var commands []conf.ExecCommand
 
-	for _, step := range configContent.SyncSteps {
+	for i, step := range configContent.SyncSteps {
+		if step.PreCmd != "" {
+			pre, err := referencedCommands(configContent, step.PreCmd)
+			if err != nil {
+				return nil, fmt.Errorf("sync step %d precmd: %w", i, err)
+			}
+			commands = append(commands, pre...)
+		}
+
 		sources := step.Sources
 		targets := step.Targets
 
@@ -159,12 +171,34 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) []conf.E
 		for _, source := range sources {
 			for _, target := range targets {
 				cmd := conf.ExecCommand{
-					Cmd: append(append(cmdBase, source), target),
+					Cmd: append(append([]string{}, cmdBase...), source, target),
 				}
 				commands = append(commands, cmd)
 			}
 		}
+
+		if step.PostCmd != "" {
+			post, err := referencedCommands(configContent, step.PostCmd)
+			if err != nil {
+				return nil, fmt.Errorf("sync step %d postcmd: %w", i, err)
+			}
+			commands = append(commands, post...)
+		}
 	}
 
-	return commands
+	return commands, nil
+}
+
+// referencedCommands resolves a named command entry from the config's commands
+// section into executable commands.
+func referencedCommands(configContent conf.ConfigContent, name string) ([]conf.ExecCommand, error) {
+	cmdList, ok := configContent.Commands[name]
+	if !ok {
+		return nil, fmt.Errorf("command %q not found in config", name)
+	}
+	commands := make([]conf.ExecCommand, 0, len(cmdList))
+	for _, cmd := range cmdList {
+		commands = append(commands, conf.ExecCommand{Cmd: cmd})
+	}
+	return commands, nil
 }

@@ -196,3 +196,94 @@ func TestRunReturnsOneOnListFailure(t *testing.T) {
 		t.Fatalf("run() = %d, want 1", code)
 	}
 }
+
+func TestBuildSyncCommandsPreAndPostOrder(t *testing.T) {
+	content := conf.ConfigContent{
+		SyncSteps: conf.SyncSteps{
+			{
+				Cmd:     []string{"rsync", "-av"},
+				Sources: []string{"src"},
+				Targets: []string{"dst"},
+				PreCmd:  "pre",
+				PostCmd: "post",
+			},
+		},
+		Commands: map[string][][]string{
+			"pre":  {{"echo", "pre1"}, {"echo", "pre2"}},
+			"post": {{"echo", "post"}},
+		},
+	}
+
+	commands, err := buildSyncCommands(content, ActionPush)
+	if err != nil {
+		t.Fatalf("buildSyncCommands() error: %v", err)
+	}
+	want := [][]string{
+		{"echo", "pre1"},
+		{"echo", "pre2"},
+		{"rsync", "-av", "src", "dst"},
+		{"echo", "post"},
+	}
+	if len(commands) != len(want) {
+		t.Fatalf("commands = %+v, want %+v", commands, want)
+	}
+	for i := range want {
+		if strings.Join(commands[i].Cmd, " ") != strings.Join(want[i], " ") {
+			t.Fatalf("command %d = %v, want %v", i, commands[i].Cmd, want[i])
+		}
+	}
+}
+
+func TestBuildSyncCommandsUnknownReferencedCommand(t *testing.T) {
+	for _, field := range []string{"precmd", "postcmd"} {
+		step := conf.SyncStep{
+			Cmd:     []string{"rsync"},
+			Sources: []string{"src"},
+			Targets: []string{"dst"},
+		}
+		if field == "precmd" {
+			step.PreCmd = "missing"
+		} else {
+			step.PostCmd = "missing"
+		}
+		content := conf.ConfigContent{SyncSteps: conf.SyncSteps{step}}
+		if _, err := buildSyncCommands(content, ActionPush); err == nil {
+			t.Fatalf("buildSyncCommands() with missing %s succeeded", field)
+		}
+	}
+}
+
+func TestRunPushExecutesPreAndPostCommands(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available in PATH")
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "p2r.yaml")
+	orderPath := filepath.Join(dir, "order.txt")
+	config := "sync_steps:\n" +
+		"  - cmd: [\"" + shell + "\", \"-c\", \"echo sync >> " + orderPath + "\"]\n" +
+		"    sources: [src]\n" +
+		"    targets: [dst]\n" +
+		"    precmd: before\n" +
+		"    postcmd: after\n" +
+		"commands:\n" +
+		"  before:\n" +
+		"    - [\"" + shell + "\", \"-c\", \"echo pre >> " + orderPath + "\"]\n" +
+		"  after:\n" +
+		"    - [\"" + shell + "\", \"-c\", \"echo post >> " + orderPath + "\"]\n"
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if code, logText := runWithArgs(t, "push", "-c", configPath); code != 0 {
+		t.Fatalf("run(push) = %d: %s", code, logText)
+	}
+	data, err := os.ReadFile(orderPath)
+	if err != nil {
+		t.Fatalf("read order file: %v", err)
+	}
+	if got := strings.Fields(string(data)); strings.Join(got, ",") != "pre,sync,post" {
+		t.Fatalf("execution order = %v, want [pre sync post]", got)
+	}
+}
