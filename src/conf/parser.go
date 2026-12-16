@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/template"
 
@@ -67,8 +66,6 @@ func (p *Parser) Parse() (ConfigContent, error) {
 	return config, nil
 }
 
-var templateActionPattern = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
-
 // rawVarsDoc extracts only the top-level vars node. Templates are masked before
 // unmarshalling so quoted or unquoted template expressions elsewhere in the
 // config cannot make the preview parse fail.
@@ -81,7 +78,10 @@ type rawVarsDoc struct {
 // trimmed stdout as the value. Later vars can reference earlier ones.
 func (p *Parser) resolveVars(content string) (map[string]string, error) {
 	vars := map[string]string{}
-	masked, saved := maskTemplates(content)
+	masked, mask, err := maskTemplates(content)
+	if err != nil {
+		return nil, err
+	}
 	var doc rawVarsDoc
 	if err := yaml.Unmarshal([]byte(masked), &doc); err != nil {
 		return nil, fmt.Errorf("parse vars: %w", err)
@@ -94,7 +94,7 @@ func (p *Parser) resolveVars(content string) (map[string]string, error) {
 	}
 
 	for i := 0; i+1 < len(doc.Vars.Content); i += 2 {
-		key := restoreTemplates(doc.Vars.Content[i].Value, saved)
+		key := mask.restore(doc.Vars.Content[i].Value)
 		val := doc.Vars.Content[i+1]
 		data := p.templateData(vars)
 
@@ -102,13 +102,13 @@ func (p *Parser) resolveVars(content string) (map[string]string, error) {
 		var isShell bool
 		switch val.Kind {
 		case yaml.ScalarNode:
-			raw = restoreTemplates(val.Value, saved)
+			raw = mask.restore(val.Value)
 		case yaml.MappingNode:
 			shCmd := ""
 			found := false
 			for j := 0; j+1 < len(val.Content); j += 2 {
-				if restoreTemplates(val.Content[j].Value, saved) == "sh" {
-					shCmd = restoreTemplates(val.Content[j+1].Value, saved)
+				if mask.restore(val.Content[j].Value) == "sh" {
+					shCmd = mask.restore(val.Content[j+1].Value)
 					found = true
 					break
 				}
@@ -143,22 +143,114 @@ func (p *Parser) resolveVars(content string) (map[string]string, error) {
 	return vars, nil
 }
 
-// maskTemplates replaces template actions with plain YAML-safe tokens and
-// returns the originals so values can be restored after preview parsing.
-func maskTemplates(content string) (string, []string) {
-	var saved []string
-	masked := templateActionPattern.ReplaceAllStringFunc(content, func(action string) string {
-		saved = append(saved, action)
-		return fmt.Sprintf("P2RTEMPLATEPLACEHOLDER%dX", len(saved)-1)
-	})
-	return masked, saved
+// templateMask keeps original template actions and the token prefix used to
+// replace them while previewing the YAML structure.
+type templateMask struct {
+	prefix  string
+	actions []string
 }
 
-func restoreTemplates(content string, saved []string) string {
-	for i, action := range saved {
-		content = strings.ReplaceAll(content, fmt.Sprintf("P2RTEMPLATEPLACEHOLDER%dX", i), action)
+func (m *templateMask) token(i int) string {
+	return fmt.Sprintf("%s%dX", m.prefix, i)
+}
+
+func (m *templateMask) restore(content string) string {
+	for i, action := range m.actions {
+		content = strings.ReplaceAll(content, m.token(i), action)
 	}
 	return content
+}
+
+// maskTemplates replaces template actions with plain YAML-safe tokens and
+// returns their originals so values can be restored after preview parsing. It
+// scans Go template actions instead of using a regex so }} inside quoted
+// strings or comments does not terminate an action early, and picks a token
+// prefix absent from the original content.
+func maskTemplates(content string) (string, *templateMask, error) {
+	prefix := "P2RTEMPLATEPLACEHOLDER"
+	for strings.Contains(content, prefix) {
+		prefix += "X"
+	}
+	mask := &templateMask{prefix: prefix}
+
+	var out strings.Builder
+	for i := 0; i < len(content); {
+		if strings.HasPrefix(content[i:], "{{") {
+			end, ok := findTemplateActionEnd(content, i+2)
+			if !ok {
+				return "", nil, fmt.Errorf("unclosed template action")
+			}
+			token := mask.token(len(mask.actions))
+			mask.actions = append(mask.actions, content[i:end])
+			out.WriteString(token)
+			i = end
+			continue
+		}
+		out.WriteByte(content[i])
+		i++
+	}
+	return out.String(), mask, nil
+}
+
+// findTemplateActionEnd returns the index just after the closing }} of the
+// action starting at start, respecting quoted strings and comments.
+func findTemplateActionEnd(content string, start int) (int, bool) {
+	// A comment action ends at */ followed by optional trim/whitespace and }}.
+	i := start
+	if i < len(content) && content[i] == '-' {
+		i++
+	}
+	for i < len(content) && isTemplateSpace(content[i]) {
+		i++
+	}
+	if strings.HasPrefix(content[i:], "/*") {
+		closeIdx := strings.Index(content[i+2:], "*/")
+		if closeIdx < 0 {
+			return 0, false
+		}
+		j := i + 2 + closeIdx + 2
+		for j < len(content) && (isTemplateSpace(content[j]) || content[j] == '-') {
+			j++
+		}
+		if strings.HasPrefix(content[j:], "}}") {
+			return j + 2, true
+		}
+		return 0, false
+	}
+
+	var quote byte
+	for ; i < len(content); i++ {
+		c := content[i]
+		if quote != 0 {
+			if quote == '`' {
+				if c == '`' {
+					quote = 0
+				}
+				continue
+			}
+			if c == '\\' && i+1 < len(content) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '}':
+			if i+1 < len(content) && content[i+1] == '}' {
+				return i + 2, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func isTemplateSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // templateData builds the template context from built-in paths and user vars.
@@ -201,7 +293,10 @@ func (p *Parser) render(content string, data map[string]interface{}) (string, er
 // scalar value individually, then re-marshals it. Rendering after YAML parsing
 // keeps dynamic values such as shell output from changing YAML structure.
 func (p *Parser) renderDocument(content string, vars map[string]string) ([]byte, error) {
-	masked, saved := maskTemplates(content)
+	masked, mask, err := maskTemplates(content)
+	if err != nil {
+		return nil, err
+	}
 	var root yaml.Node
 	if err := yaml.Unmarshal([]byte(masked), &root); err != nil {
 		return nil, err
@@ -209,7 +304,7 @@ func (p *Parser) renderDocument(content string, vars map[string]string) ([]byte,
 	if root.Kind == 0 || len(root.Content) == 0 {
 		return []byte(masked), nil
 	}
-	if err := p.renderNode(&root, p.templateData(vars), saved); err != nil {
+	if err := p.renderNode(&root, p.templateData(vars), mask); err != nil {
 		return nil, err
 	}
 	return yaml.Marshal(&root)
@@ -217,28 +312,28 @@ func (p *Parser) renderDocument(content string, vars map[string]string) ([]byte,
 
 // renderNode walks a YAML node tree and renders template actions in scalar
 // keys and values.
-func (p *Parser) renderNode(node *yaml.Node, data map[string]interface{}, saved []string) error {
+func (p *Parser) renderNode(node *yaml.Node, data map[string]interface{}, mask *templateMask) error {
 	if node == nil {
 		return nil
 	}
 	switch node.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, child := range node.Content {
-			if err := p.renderNode(child, data, saved); err != nil {
+			if err := p.renderNode(child, data, mask); err != nil {
 				return err
 			}
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			if err := p.renderNode(node.Content[i], data, saved); err != nil {
+			if err := p.renderNode(node.Content[i], data, mask); err != nil {
 				return err
 			}
-			if err := p.renderNode(node.Content[i+1], data, saved); err != nil {
+			if err := p.renderNode(node.Content[i+1], data, mask); err != nil {
 				return err
 			}
 		}
 	case yaml.ScalarNode:
-		restored := restoreTemplates(node.Value, saved)
+		restored := mask.restore(node.Value)
 		rendered, err := p.render(restored, data)
 		if err != nil {
 			return err

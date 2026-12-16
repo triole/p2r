@@ -155,3 +155,34 @@ sync_steps:
 		t.Fatalf("sync step expansion = %+v", config.SyncSteps)
 	}
 }
+
+func TestParseTemplatesWithQuotedBracesAndPlaceholderText(t *testing.T) {
+	config, err := parseConfigText(t, `
+vars:
+  LABEL: ok
+  MULTI: >-
+    {{ printf "%s"
+       .LABEL }}
+commands:
+  show:
+    - ["echo", '{{ printf "%s}}" "quoted" }}', "{{.MULTI}}", "P2RTEMPLATEPLACEHOLDER0X"]
+`)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	got := config.Commands["show"][0]
+	want := []string{"echo", "quoted}}", "ok", "P2RTEMPLATEPLACEHOLDER0X"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("expanded command = %v, want %v", got, want)
+	}
+}
+
+func TestParseRejectsUnclosedTemplateAction(t *testing.T) {
+	if _, err := parseConfigText(t, `
+commands:
+  show:
+    - ["echo", "{{ .LABEL "]
+`); err == nil {
+		t.Fatal("Parse() with unclosed template action succeeded")
+	}
+}
