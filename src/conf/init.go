@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"fmt"
 	"os"
 
 	"p2r/src/logger"
@@ -26,6 +27,12 @@ func InitExample(configFile string, logger *logger.Logger) error {
 	}
 
 	return nil
+}
+
+// PrintExample writes the example configuration to stdout without touching
+// the filesystem.
+func PrintExample() {
+	fmt.Print(content)
 }
 
 // pathExists checks if a file exists.

@@ -25,6 +25,11 @@ func run(args []string) int {
 		return code
 	}
 
+	if cli.Action == ActionInit && cli.Init.Print {
+		conf.PrintExample()
+		return 0
+	}
+
 	// Initialize logger with zero dependencies. Colours follow the terminal
 	// (honouring NO_COLOR) unless disabled on the command line.
 	colorMode := "auto"

@@ -164,6 +164,25 @@ func TestRunReturnsCommandExitCode(t *testing.T) {
 	}
 }
 
+func TestInitPrintDoesNotWriteFile(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "p2r.yaml")
+	var code int
+	out := captureStdout(t, func() {
+		captureStderr(t, func() {
+			code = run([]string{"init", "--print", "-c", configPath})
+		})
+	})
+	if code != 0 {
+		t.Fatalf("run(init --print) = %d, want 0", code)
+	}
+	if out == "" || !strings.Contains(out, "sync_steps:") {
+		t.Fatalf("init --print output missing config: %q", out)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("init --print created config: %v", err)
+	}
+}
+
 func TestRunReturnsOneOnInitFailure(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing", "p2r.yaml")
 	if code, _ := runWithArgs(t, "init", "-c", missing); code != 1 {

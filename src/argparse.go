@@ -37,6 +37,7 @@ type cliOptions struct {
 	} `cmd:"" help:"run a command defined in the config yaml"`
 
 	Init struct {
+		Print bool `help:"print the config template to stdout instead of writing a file"`
 	} `cmd:"" help:"init a config template to customise" short:"i"`
 
 	Version struct{} `cmd:"" help:"display version"`
