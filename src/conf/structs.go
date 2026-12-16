@@ -31,3 +31,11 @@ type ExecCommand struct {
 	Cmd  []string
 	Kind string
 }
+
+// ExecStep groups the commands for one sync step. Post commands run even when
+// the pre or sync commands fail.
+type ExecStep struct {
+	Pre  []ExecCommand
+	Sync []ExecCommand
+	Post []ExecCommand
+}

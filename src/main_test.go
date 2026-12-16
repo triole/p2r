@@ -411,3 +411,41 @@ func TestBuildSyncCommandsMissingHookRunOn(t *testing.T) {
 		})
 	}
 }
+
+func TestRunPushRunsPostCmdAfterSyncFailure(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available in PATH")
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "p2r.yaml")
+	orderPath := filepath.Join(dir, "order.txt")
+	config := "sync_steps:\n" +
+		"  - cmd: [\"" + shell + "\", \"-c\", \"echo sync >> " + orderPath + "; exit 7\"]\n" +
+		"    sources: [src]\n" +
+		"    targets: [dst]\n" +
+		"    postcmd:\n" +
+		"      run_on: always\n" +
+		"      cmds: [cleanup]\n" +
+		"  - cmd: [\"" + shell + "\", \"-c\", \"echo later >> " + orderPath + "\"]\n" +
+		"    sources: [src]\n" +
+		"    targets: [dst]\n" +
+		"commands:\n" +
+		"  cleanup:\n" +
+		"    - [\"" + shell + "\", \"-c\", \"echo post >> " + orderPath + "\"]\n"
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	code, logText := runWithArgs(t, "push", "-c", configPath)
+	if code != 7 {
+		t.Fatalf("run(push) = %d, want 7: %s", code, logText)
+	}
+	data, err := os.ReadFile(orderPath)
+	if err != nil {
+		t.Fatalf("read order file: %v", err)
+	}
+	if got := strings.Fields(string(data)); strings.Join(got, ",") != "sync,post" {
+		t.Fatalf("execution order = %v, want [sync post] with later step skipped", got)
+	}
+}

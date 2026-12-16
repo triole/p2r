@@ -50,32 +50,83 @@ func (e *Executor) ExecuteCommands(commands []ExecCommand, rsyncDryRun bool) err
 	}
 
 	for i, cmd := range commands {
-		// Apply dry-run flag for rsync if enabled. It is inserted behind the
-		// binary so the rsync options stay in front of the paths, and this is
-		// the only place that adds it.
-		cmdCopy := make([]string, len(cmd.Cmd))
-		copy(cmdCopy, cmd.Cmd)
-
-		if rsyncDryRun && len(cmdCopy) > 0 && filepath.Base(cmdCopy[0]) == "rsync" {
-			cmdCopy = append([]string{cmdCopy[0], "--dry-run"}, cmdCopy[1:]...)
-		}
-
-		if exitCode, err := e.runCommand(cmdCopy, cmd.Kind); err != nil {
-			fields := map[string]interface{}{
-				"index":     i,
-				"cmd":       fmt.Sprintf("%+v", cmdCopy),
-				"exit_code": exitCode,
-				"error":     err,
-				"action":    e.Action,
-			}
-			if cmd.Kind != "" {
-				fields["kind"] = cmd.Kind
-			}
-			e.Lg.Error("command execution failed", fields)
-			return &CommandError{Index: i, ExitCode: exitCode, Err: err}
+		if err := e.executeCommand(cmd, i, rsyncDryRun); err != nil {
+			return err
 		}
 	}
 
+	return nil
+}
+
+// ExecuteSteps runs each step as pre, sync, post. Post commands run even when
+// pre or sync commands fail, then the first failure is returned.
+func (e *Executor) ExecuteSteps(steps []ExecStep, rsyncDryRun bool) error {
+	total := 0
+	for _, step := range steps {
+		total += len(step.Pre) + len(step.Sync) + len(step.Post)
+	}
+	if total == 0 {
+		e.Lg.Error("no commands to execute", nil)
+		return fmt.Errorf("no commands provided")
+	}
+
+	index := 0
+	run := func(cmds []ExecCommand) error {
+		for _, cmd := range cmds {
+			err := e.executeCommand(cmd, index, rsyncDryRun)
+			index++
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for _, step := range steps {
+		var stepErr error
+		if err := run(step.Pre); err != nil {
+			stepErr = err
+		} else if err := run(step.Sync); err != nil {
+			stepErr = err
+		}
+		if err := run(step.Post); err != nil && stepErr == nil {
+			stepErr = err
+		}
+		if stepErr != nil {
+			return stepErr
+		}
+	}
+
+	return nil
+}
+
+// executeCommand applies dry-run handling and runs one command, reporting
+// failures with its plan index and kind.
+func (e *Executor) executeCommand(cmd ExecCommand, index int, rsyncDryRun bool) error {
+	// Apply dry-run flag for rsync if enabled. It is inserted behind the
+	// binary so the rsync options stay in front of the paths, and this is
+	// the only place that adds it.
+	cmdCopy := make([]string, len(cmd.Cmd))
+	copy(cmdCopy, cmd.Cmd)
+
+	if rsyncDryRun && len(cmdCopy) > 0 && filepath.Base(cmdCopy[0]) == "rsync" {
+		cmdCopy = append([]string{cmdCopy[0], "--dry-run"}, cmdCopy[1:]...)
+	}
+
+	if exitCode, err := e.runCommand(cmdCopy, cmd.Kind); err != nil {
+		fields := map[string]interface{}{
+			"index":     index,
+			"cmd":       fmt.Sprintf("%+v", cmdCopy),
+			"exit_code": exitCode,
+			"error":     err,
+			"action":    e.Action,
+		}
+		if cmd.Kind != "" {
+			fields["kind"] = cmd.Kind
+		}
+		e.Lg.Error("command execution failed", fields)
+		return &CommandError{Index: index, ExitCode: exitCode, Err: err}
+	}
 	return nil
 }
 

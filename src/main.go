@@ -110,20 +110,19 @@ func executeAction(cfg *conf.Config) error {
 
 	cfg.Lg.Debug("config loaded", map[string]interface{}{"config": fmt.Sprintf("%+v", configContent)})
 
-	// Build commands based on action
-	var commands []conf.ExecCommand
-
 	switch cfg.Action {
 	case ActionPull, ActionPush:
-		commands, err = buildSyncCommands(configContent, cfg.Action)
+		steps, err := buildSyncSteps(configContent, cfg.Action)
 		if err != nil {
 			return err
 		}
+		return cfg.Executor.ExecuteSteps(steps, cfg.RsyncDryRun)
 
 	case ActionCmd:
 		if cfg.SubAction == "" {
 			return fmt.Errorf("no sub-action specified for cmd")
 		}
+		var commands []conf.ExecCommand
 		if cmdList, ok := configContent.Commands[cfg.SubAction]; ok {
 			for _, cmd := range cmdList {
 				commands = append(commands, conf.ExecCommand{Cmd: cmd, Kind: "cmd"})
@@ -131,27 +130,24 @@ func executeAction(cfg *conf.Config) error {
 		} else {
 			return fmt.Errorf("command '%s' not found in config", cfg.SubAction)
 		}
+		return cfg.Executor.ExecuteCommands(commands, cfg.RsyncDryRun)
 
 	default:
 		return fmt.Errorf("unknown action: %s", cfg.Action)
 	}
-
-	// Execute commands
-	err = cfg.Executor.ExecuteCommands(commands, cfg.RsyncDryRun)
-	return err
 }
 
-// buildSyncCommands builds the command list for pull/push actions. A step's
-// precmd runs before its sync commands and its postcmd after them.
-func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.ExecCommand, error) {
-	var commands []conf.ExecCommand
+// buildSyncSteps builds per-step command plans for pull/push actions. A step's
+// precmd runs before its sync commands and its postcmd after them, even when a
+// pre or sync command fails.
+func buildSyncSteps(configContent conf.ConfigContent, action string) ([]conf.ExecStep, error) {
+	var steps []conf.ExecStep
 
 	for i, step := range configContent.SyncSteps {
 		pre, err := hookCommands(configContent, step.PreCmd, action, "precmd")
 		if err != nil {
 			return nil, fmt.Errorf("sync step %d: %w", i, err)
 		}
-		commands = append(commands, pre...)
 
 		sources := step.Sources
 		targets := step.Targets
@@ -165,6 +161,7 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 		cmdBase := make([]string, len(step.Cmd))
 		copy(cmdBase, step.Cmd)
 
+		var syncCommands []conf.ExecCommand
 		// Create cross-product of sources × targets
 		for _, source := range sources {
 			for _, target := range targets {
@@ -172,7 +169,7 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 					Cmd:  append(append([]string{}, cmdBase...), source, target),
 					Kind: "sync",
 				}
-				commands = append(commands, cmd)
+				syncCommands = append(syncCommands, cmd)
 			}
 		}
 
@@ -180,9 +177,29 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 		if err != nil {
 			return nil, fmt.Errorf("sync step %d: %w", i, err)
 		}
-		commands = append(commands, post...)
+
+		steps = append(steps, conf.ExecStep{
+			Pre:  pre,
+			Sync: syncCommands,
+			Post: post,
+		})
 	}
 
+	return steps, nil
+}
+
+// buildSyncCommands flattens sync steps into a single command list.
+func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.ExecCommand, error) {
+	steps, err := buildSyncSteps(configContent, action)
+	if err != nil {
+		return nil, err
+	}
+	var commands []conf.ExecCommand
+	for _, step := range steps {
+		commands = append(commands, step.Pre...)
+		commands = append(commands, step.Sync...)
+		commands = append(commands, step.Post...)
+	}
 	return commands, nil
 }
 
