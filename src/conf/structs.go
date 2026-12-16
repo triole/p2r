@@ -14,11 +14,19 @@ type SyncStep struct {
 	Cmd     []string `yaml:"cmd"`
 	Sources []string `yaml:"sources"`
 	Targets []string `yaml:"targets"`
-	PreCmd  []string `yaml:"precmd"`
-	PostCmd []string `yaml:"postcmd"`
+	PreCmd  SyncHook `yaml:"precmd"`
+	PostCmd SyncHook `yaml:"postcmd"`
 }
 
-// ExecCommand represents a command to be executed.
+// SyncHook defines commands run around a sync step and when they apply.
+type SyncHook struct {
+	Cmds  []string `yaml:"cmds"`
+	RunOn string   `yaml:"run_on"`
+}
+
+// ExecCommand represents a command to be executed. Kind identifies whether it
+// is a sync step, a precmd or a postcmd in log output.
 type ExecCommand struct {
-	Cmd []string
+	Cmd  []string
+	Kind string
 }

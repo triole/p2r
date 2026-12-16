@@ -60,14 +60,18 @@ func (e *Executor) ExecuteCommands(commands []ExecCommand, rsyncDryRun bool) err
 			cmdCopy = append([]string{cmdCopy[0], "--dry-run"}, cmdCopy[1:]...)
 		}
 
-		if exitCode, err := e.runCommand(cmdCopy); err != nil {
-			e.Lg.Error("command execution failed", map[string]interface{}{
+		if exitCode, err := e.runCommand(cmdCopy, cmd.Kind); err != nil {
+			fields := map[string]interface{}{
 				"index":     i,
 				"cmd":       fmt.Sprintf("%+v", cmdCopy),
 				"exit_code": exitCode,
 				"error":     err,
 				"action":    e.Action,
-			})
+			}
+			if cmd.Kind != "" {
+				fields["kind"] = cmd.Kind
+			}
+			e.Lg.Error("command execution failed", fields)
 			return &CommandError{Index: i, ExitCode: exitCode, Err: err}
 		}
 	}
@@ -78,23 +82,25 @@ func (e *Executor) ExecuteCommands(commands []ExecCommand, rsyncDryRun bool) err
 // runCommand executes a single command. In print-only mode it logs the command
 // instead of running it. Output streams directly to stdout; no buffering to
 // avoid memory issues with large outputs.
-func (e *Executor) runCommand(cmdArr []string) (int, error) {
+func (e *Executor) runCommand(cmdArr []string, kind string) (int, error) {
 	if len(cmdArr) == 0 {
 		return 0, fmt.Errorf("empty command array")
 	}
 
+	infoFields := map[string]interface{}{
+		"action": e.Action,
+		"cmd":    fmt.Sprintf("%+v", cmdArr),
+	}
+	if kind != "" {
+		infoFields["kind"] = kind
+	}
+
 	if e.PrintOnly {
-		e.Lg.Info("would execute command", map[string]interface{}{
-			"action": e.Action,
-			"cmd":    fmt.Sprintf("%+v", cmdArr),
-		})
+		e.Lg.Info("would execute command", infoFields)
 		return 0, nil
 	}
 
-	e.Lg.Info("executing command", map[string]interface{}{
-		"action": e.Action,
-		"cmd":    fmt.Sprintf("%+v", cmdArr),
-	})
+	e.Lg.Info("executing command", infoFields)
 
 	cmd := exec.Command(cmdArr[0], cmdArr[1:]...)
 	// ChildOutputs keeps stdout parseable when the logger writes JSON there.
@@ -109,20 +115,28 @@ func (e *Executor) runCommand(cmdArr []string) (int, error) {
 				exitCode = status.ExitStatus()
 			}
 		}
-		e.Lg.Debug("command failed", map[string]interface{}{
+		debugFields := map[string]interface{}{
 			"action": e.Action,
 			"cmd":    fmt.Sprintf("%+v", cmdArr),
 			"error":  err,
 			"exit":   exitCode,
-		})
+		}
+		if kind != "" {
+			debugFields["kind"] = kind
+		}
+		e.Lg.Debug("command failed", debugFields)
 		return exitCode, err
 	}
 
-	e.Lg.Debug("command completed successfully", map[string]interface{}{
+	debugFields := map[string]interface{}{
 		"action": e.Action,
 		"cmd":    fmt.Sprintf("%+v", cmdArr),
 		"exit":   exitCode,
-	})
+	}
+	if kind != "" {
+		debugFields["kind"] = kind
+	}
+	e.Lg.Debug("command completed successfully", debugFields)
 
 	return exitCode, nil
 }

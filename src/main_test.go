@@ -204,8 +204,14 @@ func TestBuildSyncCommandsPreAndPostOrder(t *testing.T) {
 				Cmd:     []string{"rsync", "-av"},
 				Sources: []string{"src"},
 				Targets: []string{"dst"},
-				PreCmd:  []string{"pre", "pre3"},
-				PostCmd: []string{"post"},
+				PreCmd: conf.SyncHook{
+					Cmds:  []string{"pre", "pre3"},
+					RunOn: HookRunOnPush,
+				},
+				PostCmd: conf.SyncHook{
+					Cmds:  []string{"post"},
+					RunOn: HookRunOnAlways,
+				},
 			},
 		},
 		Commands: map[string][][]string{
@@ -244,9 +250,9 @@ func TestBuildSyncCommandsUnknownReferencedCommand(t *testing.T) {
 			Targets: []string{"dst"},
 		}
 		if field == "precmd" {
-			step.PreCmd = []string{"missing"}
+			step.PreCmd = conf.SyncHook{Cmds: []string{"missing"}, RunOn: HookRunOnAlways}
 		} else {
-			step.PostCmd = []string{"missing"}
+			step.PostCmd = conf.SyncHook{Cmds: []string{"missing"}, RunOn: HookRunOnAlways}
 		}
 		content := conf.ConfigContent{SyncSteps: conf.SyncSteps{step}}
 		if _, err := buildSyncCommands(content, ActionPush); err == nil {
@@ -267,8 +273,12 @@ func TestRunPushExecutesPreAndPostCommands(t *testing.T) {
 		"  - cmd: [\"" + shell + "\", \"-c\", \"echo sync >> " + orderPath + "\"]\n" +
 		"    sources: [src]\n" +
 		"    targets: [dst]\n" +
-		"    precmd: [before]\n" +
-		"    postcmd: [after]\n" +
+		"    precmd:\n" +
+		"      run_on: always\n" +
+		"      cmds: [before]\n" +
+		"    postcmd:\n" +
+		"      run_on: always\n" +
+		"      cmds: [after]\n" +
 		"commands:\n" +
 		"  before:\n" +
 		"    - [\"" + shell + "\", \"-c\", \"echo pre >> " + orderPath + "\"]\n" +
@@ -278,8 +288,14 @@ func TestRunPushExecutesPreAndPostCommands(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	if code, logText := runWithArgs(t, "push", "-c", configPath); code != 0 {
+	code, logText := runWithArgs(t, "push", "-c", configPath)
+	if code != 0 {
 		t.Fatalf("run(push) = %d: %s", code, logText)
+	}
+	for _, kind := range []string{"kind=precmd", "kind=sync", "kind=postcmd"} {
+		if !strings.Contains(logText, kind) {
+			t.Fatalf("log does not contain %q: %q", kind, logText)
+		}
 	}
 	data, err := os.ReadFile(orderPath)
 	if err != nil {
@@ -287,5 +303,67 @@ func TestRunPushExecutesPreAndPostCommands(t *testing.T) {
 	}
 	if got := strings.Fields(string(data)); strings.Join(got, ",") != "pre,sync,post" {
 		t.Fatalf("execution order = %v, want [pre sync post]", got)
+	}
+}
+
+func TestBuildSyncCommandsHookRunOnFiltering(t *testing.T) {
+	content := conf.ConfigContent{
+		SyncSteps: conf.SyncSteps{
+			{
+				Cmd:     []string{"rsync"},
+				Sources: []string{"src"},
+				Targets: []string{"dst"},
+				PreCmd: conf.SyncHook{
+					Cmds:  []string{"pre"},
+					RunOn: HookRunOnPush,
+				},
+				PostCmd: conf.SyncHook{
+					Cmds:  []string{"post"},
+					RunOn: HookRunOnPull,
+				},
+			},
+		},
+		Commands: map[string][][]string{
+			"pre":  {{"echo", "pre"}},
+			"post": {{"echo", "post"}},
+		},
+	}
+
+	push, err := buildSyncCommands(content, ActionPush)
+	if err != nil {
+		t.Fatalf("buildSyncCommands(push) error: %v", err)
+	}
+	if len(push) != 2 || strings.Join(push[0].Cmd, " ") != "echo pre" || strings.Join(push[1].Cmd, " ") != "rsync src dst" {
+		t.Fatalf("push commands = %+v, want [pre, sync]", push)
+	}
+
+	pull, err := buildSyncCommands(content, ActionPull)
+	if err != nil {
+		t.Fatalf("buildSyncCommands(pull) error: %v", err)
+	}
+	if len(pull) != 2 || strings.Join(pull[0].Cmd, " ") != "rsync dst src" || strings.Join(pull[1].Cmd, " ") != "echo post" {
+		t.Fatalf("pull commands = %+v, want [sync, post]", pull)
+	}
+}
+
+func TestBuildSyncCommandsInvalidHookRunOn(t *testing.T) {
+	content := conf.ConfigContent{
+		SyncSteps: conf.SyncSteps{
+			{
+				Cmd:     []string{"rsync"},
+				Sources: []string{"src"},
+				Targets: []string{"dst"},
+				PreCmd: conf.SyncHook{
+					Cmds:  []string{"pre"},
+					RunOn: "sometimes",
+				},
+			},
+		},
+		Commands: map[string][][]string{
+			"pre": {{"echo", "pre"}},
+		},
+	}
+	if _, err := buildSyncCommands(content, ActionPush); err == nil {
+		t.Fatal("buildSyncCommands() with invalid run_on succeeded")
 	}
 }

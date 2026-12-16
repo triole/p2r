@@ -17,6 +17,13 @@ const (
 	ActionVersion = "version"
 )
 
+// Hook run_on constants.
+const (
+	HookRunOnPush   = "push"
+	HookRunOnPull   = "pull"
+	HookRunOnAlways = "always"
+)
+
 // Log level constants.
 const (
 	LogLevelTrace = "trace"

@@ -16,10 +16,14 @@ sync_steps:
       - remote_machine:/etc/target1/
       - remote_machine:/etc/target2/
     precmd:
-      - pre_sync
-      - status
+      run_on: push
+      cmds:
+        - pre_sync
+        - status
     postcmd:
-      - post_sync
+      run_on: always
+      cmds:
+        - post_sync
   - cmd: ["scp", "-rp"]
     sources:
       - "{{.CONFDIR}}/"

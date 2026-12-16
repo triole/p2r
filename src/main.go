@@ -126,7 +126,7 @@ func executeAction(cfg *conf.Config) error {
 		}
 		if cmdList, ok := configContent.Commands[cfg.SubAction]; ok {
 			for _, cmd := range cmdList {
-				commands = append(commands, conf.ExecCommand{Cmd: cmd})
+				commands = append(commands, conf.ExecCommand{Cmd: cmd, Kind: "cmd"})
 			}
 		} else {
 			return fmt.Errorf("command '%s' not found in config", cfg.SubAction)
@@ -147,13 +147,11 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 	var commands []conf.ExecCommand
 
 	for i, step := range configContent.SyncSteps {
-		for _, name := range step.PreCmd {
-			pre, err := referencedCommands(configContent, name)
-			if err != nil {
-				return nil, fmt.Errorf("sync step %d precmd %q: %w", i, name, err)
-			}
-			commands = append(commands, pre...)
+		pre, err := hookCommands(configContent, step.PreCmd, action, "precmd")
+		if err != nil {
+			return nil, fmt.Errorf("sync step %d: %w", i, err)
 		}
+		commands = append(commands, pre...)
 
 		sources := step.Sources
 		targets := step.Targets
@@ -171,21 +169,52 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 		for _, source := range sources {
 			for _, target := range targets {
 				cmd := conf.ExecCommand{
-					Cmd: append(append([]string{}, cmdBase...), source, target),
+					Cmd:  append(append([]string{}, cmdBase...), source, target),
+					Kind: "sync",
 				}
 				commands = append(commands, cmd)
 			}
 		}
 
-		for _, name := range step.PostCmd {
-			post, err := referencedCommands(configContent, name)
-			if err != nil {
-				return nil, fmt.Errorf("sync step %d postcmd %q: %w", i, name, err)
-			}
-			commands = append(commands, post...)
+		post, err := hookCommands(configContent, step.PostCmd, action, "postcmd")
+		if err != nil {
+			return nil, fmt.Errorf("sync step %d: %w", i, err)
 		}
+		commands = append(commands, post...)
 	}
 
+	return commands, nil
+}
+
+// hookCommands resolves a precmd/postcmd hook when its run_on applies to the
+// current action. An omitted run_on defaults to always.
+func hookCommands(configContent conf.ConfigContent, hook conf.SyncHook, action, field string) ([]conf.ExecCommand, error) {
+	if len(hook.Cmds) == 0 && hook.RunOn == "" {
+		return nil, nil
+	}
+	runOn := hook.RunOn
+	if runOn == "" {
+		runOn = HookRunOnAlways
+	}
+	switch runOn {
+	case HookRunOnPush, HookRunOnPull, HookRunOnAlways:
+	default:
+		return nil, fmt.Errorf("%s run_on %q is invalid, want push, pull or always", field, runOn)
+	}
+	if runOn != HookRunOnAlways && runOn != action {
+		return nil, nil
+	}
+	var commands []conf.ExecCommand
+	for _, name := range hook.Cmds {
+		cmd, err := referencedCommands(configContent, name)
+		if err != nil {
+			return nil, fmt.Errorf("%s %q: %w", field, name, err)
+		}
+		for i := range cmd {
+			cmd[i].Kind = field
+		}
+		commands = append(commands, cmd...)
+	}
 	return commands, nil
 }
 
