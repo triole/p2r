@@ -3,6 +3,7 @@
 <!-- toc -->
 - [Synopsis](#synopsis)
 - [Config example](#config-example)
+- [Sync step hooks](#sync-step-hooks)
 - [Help](#help)
 <!-- /toc -->
 
@@ -62,6 +63,31 @@ commands:
   status:
     - ["ssh", "{{.HOST}}", "df", "-h"]
 ```
+
+## Sync step hooks
+
+Each sync step can define `precmd` and `postcmd` hooks. Both are maps with a
+`run_on` field and a list of command names in `cmds`:
+
+```yaml
+precmd:
+  run_on: push
+  cmds:
+    - pre_sync
+postcmd:
+  run_on: always
+  cmds:
+    - post_sync
+```
+
+`run_on` accepts `push`, `pull`, or `always`, and is required when `cmds` is
+set. Named commands are resolved from the top-level `commands:` section and run
+in listed order.
+
+Execution for each step is `precmd` -> sync commands -> `postcmd`. The
+`postcmd` hook is finally-like: it runs even when `precmd` or a sync command
+fails, but later sync steps are skipped. After `postcmd` finishes, the first
+failure is returned. Commands within each phase stop at the first failure.
 
 ## Help
 
