@@ -1,4 +1,9 @@
 ---
+vars:
+  # Var names are case-insensitive: HOST, host and Host refer to the same value.
+  HOST: remote_machine
+  TIMESTAMP:
+    sh: date +%Y-%m-%d
 sync_steps:
   - cmd:
       - rsync
@@ -13,8 +18,8 @@ sync_steps:
       - "{{.HOME}}/"
       - "{{.CONFDIR}}/"
     targets:
-      - remote_machine:/etc/target1/
-      - remote_machine:/etc/target2/
+      - "{{.host}}:/etc/target1/"
+      - "{{.Host}}:/etc/target2/"
     precmd:
       run_on: push
       cmds:
@@ -28,14 +33,14 @@ sync_steps:
     sources:
       - "{{.CONFDIR}}/"
     targets:
-      - remote_machine:/etc/whatever/
+      - "{{.HOST}}:/etc/whatever/"
 
 commands:
   pre_sync:
     - ["echo", "starting sync"]
   post_sync:
-    - ["echo", "sync finished"]
+    - ["echo", "sync finished on {{.timestamp}}"]
   update:
-    - ["scp", "{{.HOME}}/whatever/file", "remote:/etc/whatever/"]
+    - ["scp", "{{.HOME}}/whatever/file", "{{.HOST}}:/etc/whatever/"]
   status:
-    - ["ssh", "remote_machine", "df", "-h"]
+    - ["ssh", "{{.HOST}}", "df", "-h"]

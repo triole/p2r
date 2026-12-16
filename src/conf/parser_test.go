@@ -1,0 +1,99 @@
+package conf
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func parseConfigText(t *testing.T, content string) (ConfigContent, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "p2r.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	lg, _ := newTestLogger(t)
+	return NewParser(path, lg).Parse()
+}
+
+func TestParseVarsStringAndShell(t *testing.T) {
+	config, err := parseConfigText(t, `
+vars:
+  BASE: /tmp/base
+  NAME:
+    sh: echo "{{.BASE}}/child"
+  LABEL: "pre-{{.NAME}}-post"
+sync_steps:
+  - cmd: ["echo", {{.LABEL}}]
+    sources: ["{{.BASE}}"]
+    targets: ["dst"]
+commands:
+  show:
+    - ["echo", "{{.NAME}}", "{{.LABEL}}"]
+`)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	if got := config.Commands["show"][0]; got[1] != "/tmp/base/child" || got[2] != "pre-/tmp/base/child-post" {
+		t.Fatalf("vb var expansion = %v", got)
+	}
+	step := config.SyncSteps[0]
+	if step.Cmd[1] != "pre-/tmp/base/child-post" {
+		t.Fatalf("sync step var expansion = %v", step.Cmd)
+	}
+	if step.Sources[0] != "/tmp/base" {
+		t.Fatalf("source var expansion = %v", step.Sources)
+	}
+}
+
+func TestParseVarsShellFailure(t *testing.T) {
+	_, err := parseConfigText(t, `
+vars:
+  BAD:
+    sh: "echo boom >&2; exit 3"
+commands:
+  show:
+    - ["echo", "{{.BAD}}"]
+`)
+	if err == nil {
+		t.Fatal("Parse() with failing sh var succeeded")
+	}
+	if !strings.Contains(err.Error(), "BAD") {
+		t.Fatalf("error %q does not name the failing var", err)
+	}
+}
+
+func TestParseVarsMapWithoutShFails(t *testing.T) {
+	_, err := parseConfigText(t, `
+vars:
+  BAD:
+    other: value
+commands:
+  show:
+    - ["echo", "{{.BAD}}"]
+`)
+	if err == nil {
+		t.Fatal("Parse() with map var missing sh succeeded")
+	}
+}
+
+func TestParseVarsKeysCaseInsensitive(t *testing.T) {
+	config, err := parseConfigText(t, `
+vars:
+  HOSTNAME: example-host
+  DERIVED:
+    sh: echo "{{.hostname}}-derived"
+commands:
+  show:
+    - ["echo", "{{.hostname}}", "{{.HOSTNAME}}", "{{.HostName}}", "{{.derived}}", "{{.DERIVED}}"]
+`)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	got := config.Commands["show"][0]
+	want := []string{"echo", "example-host", "example-host", "example-host", "example-host-derived", "example-host-derived"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("expanded command = %v, want %v", got, want)
+	}
+}

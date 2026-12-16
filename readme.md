@@ -13,6 +13,11 @@ A very simple and basic tool helping to synchronise and push files to remote mac
 ## Config example
 
 ```go mdox-exec="tail -n +2 examples/p2r.yaml"
+vars:
+  # Var names are case-insensitive: HOST, host and Host refer to the same value.
+  HOST: remote_machine
+  TIMESTAMP:
+    sh: date +%Y-%m-%d
 sync_steps:
   - cmd:
       - rsync
@@ -27,9 +32,9 @@ sync_steps:
       - "{{.HOME}}/"
       - "{{.CONFDIR}}/"
     targets:
-      - remote_machine:/etc/target1/
-      - remote_machine:/etc/target2/
-      - remote_machine:/etc/target3/
+      - "{{.host}}:/etc/target1/"
+      - "{{.Host}}:/etc/target2/"
+      - "{{.HOST}}:/etc/target3/"
     precmd:
       run_on: push
       cmds:
@@ -43,19 +48,19 @@ sync_steps:
     sources:
       - "{{.CONFDIR}}/"
     targets:
-      - remote_machine:/etc/whatever/
+      - "{{.HOST}}:/etc/whatever/"
 
 commands:
   pre_sync:
     - ["echo", "starting sync"]
   post_sync:
-    - ["echo", "sync finished"]
+    - ["echo", "sync finished on {{.timestamp}}"]
   update:
-    - ["scp", "{{.HOME}}/whatever/file", "remote:/etc/whatever/"]
+    - ["scp", "{{.HOME}}/whatever/file", "{{.HOST}}:/etc/whatever/"]
   ls:
     - ["ls", "lah"]
   status:
-    - ["ssh", "remote_machine", "df", "-h"]
+    - ["ssh", "{{.HOST}}", "df", "-h"]
 ```
 
 ## Help
