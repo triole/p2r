@@ -367,3 +367,47 @@ func TestBuildSyncCommandsInvalidHookRunOn(t *testing.T) {
 		t.Fatal("buildSyncCommands() with invalid run_on succeeded")
 	}
 }
+
+func TestBuildSyncCommandsMissingHookRunOn(t *testing.T) {
+	tests := []struct {
+		name string
+		step conf.SyncStep
+	}{
+		{
+			name: "precmd",
+			step: conf.SyncStep{
+				Cmd:     []string{"rsync"},
+				Sources: []string{"src"},
+				Targets: []string{"dst"},
+				PreCmd:  conf.SyncHook{Cmds: []string{"pre"}},
+			},
+		},
+		{
+			name: "postcmd",
+			step: conf.SyncStep{
+				Cmd:     []string{"rsync"},
+				Sources: []string{"src"},
+				Targets: []string{"dst"},
+				PostCmd: conf.SyncHook{Cmds: []string{"post"}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := conf.ConfigContent{
+				SyncSteps: conf.SyncSteps{tt.step},
+				Commands: map[string][][]string{
+					"pre":  {{"echo", "pre"}},
+					"post": {{"echo", "post"}},
+				},
+			}
+			_, err := buildSyncCommands(content, ActionPush)
+			if err == nil {
+				t.Fatal("buildSyncCommands() with missing run_on succeeded")
+			}
+			if !strings.Contains(err.Error(), "run_on is required") {
+				t.Fatalf("error = %q, want missing run_on message", err)
+			}
+		})
+	}
+}

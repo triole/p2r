@@ -187,15 +187,15 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 }
 
 // hookCommands resolves a precmd/postcmd hook when its run_on applies to the
-// current action. An omitted run_on defaults to always.
+// current action. A hook with cmds must declare run_on; otherwise it is not run.
 func hookCommands(configContent conf.ConfigContent, hook conf.SyncHook, action, field string) ([]conf.ExecCommand, error) {
 	if len(hook.Cmds) == 0 && hook.RunOn == "" {
 		return nil, nil
 	}
-	runOn := hook.RunOn
-	if runOn == "" {
-		runOn = HookRunOnAlways
+	if hook.RunOn == "" {
+		return nil, fmt.Errorf("%s run_on is required when cmds are set", field)
 	}
+	runOn := hook.RunOn
 	switch runOn {
 	case HookRunOnPush, HookRunOnPull, HookRunOnAlways:
 	default:
