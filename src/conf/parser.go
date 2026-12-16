@@ -3,6 +3,7 @@ package conf
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -51,11 +52,14 @@ func (p *Parser) Parse() (ConfigContent, error) {
 		return ConfigContent{}, err
 	}
 
-	// Unmarshal YAML
+	// Unmarshal YAML strictly so unknown fields such as a mistyped hook key
+	// are rejected instead of silently ignored.
 	var config ConfigContent
 	p.Lg.Trace("unmarshal config", map[string]interface{}{})
-	err = yaml.Unmarshal(expanded, &config)
-	if err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(expanded))
+	decoder.KnownFields(true)
+	err = decoder.Decode(&config)
+	if err != nil && err != io.EOF {
 		return ConfigContent{}, err
 	}
 

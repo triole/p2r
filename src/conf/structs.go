@@ -2,8 +2,9 @@ package conf
 
 // ConfigContent represents the parsed YAML configuration.
 type ConfigContent struct {
-	SyncSteps SyncSteps             `yaml:"sync_steps"`
-	Commands  map[string][][]string `yaml:"commands"`
+	Vars      map[string]interface{} `yaml:"vars"`
+	SyncSteps SyncSteps              `yaml:"sync_steps"`
+	Commands  map[string][][]string  `yaml:"commands"`
 }
 
 // SyncSteps is a list of synchronization steps.

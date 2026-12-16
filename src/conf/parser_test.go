@@ -97,3 +97,33 @@ commands:
 		t.Fatalf("expanded command = %v, want %v", got, want)
 	}
 }
+
+func TestParseRejectsUnknownFields(t *testing.T) {
+	tests := map[string]string{
+		"unknown hook field": `
+sync_steps:
+  - cmd: ["rsync"]
+    sources: ["src"]
+    targets: ["dst"]
+    precmd:
+      runon: always
+      cmds: [pre]
+commands:
+  pre:
+    - ["echo", "pre"]
+`,
+		"unknown top-level field": `
+unknown_top_level: value
+commands:
+  show:
+    - ["echo", "show"]
+`,
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseConfigText(t, content); err == nil {
+				t.Fatal("Parse() with unknown field succeeded")
+			}
+		})
+	}
+}
