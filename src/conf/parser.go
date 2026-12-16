@@ -47,7 +47,7 @@ func (p *Parser) Parse() (ConfigContent, error) {
 	}
 
 	p.Lg.Trace("expand template", map[string]interface{}{})
-	expanded, err := p.expandTemplate(string(content), vars)
+	expanded, err := p.renderDocument(string(content), vars)
 	if err != nil {
 		return ConfigContent{}, err
 	}
@@ -212,13 +212,55 @@ func (p *Parser) render(content string, data map[string]interface{}) (string, er
 	return buf.String(), nil
 }
 
-// expandTemplate processes template variables in the config content.
-func (p *Parser) expandTemplate(content string, vars map[string]string) ([]byte, error) {
-	rendered, err := p.render(content, p.templateData(vars))
-	if err != nil {
+// renderDocument parses the config with template actions masked, renders each
+// scalar value individually, then re-marshals it. Rendering after YAML parsing
+// keeps dynamic values such as shell output from changing YAML structure.
+func (p *Parser) renderDocument(content string, vars map[string]string) ([]byte, error) {
+	masked, saved := maskTemplates(content)
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(masked), &root); err != nil {
 		return nil, err
 	}
-	return []byte(rendered), nil
+	if root.Kind == 0 || len(root.Content) == 0 {
+		return []byte(masked), nil
+	}
+	if err := p.renderNode(&root, p.templateData(vars), saved); err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(&root)
+}
+
+// renderNode walks a YAML node tree and renders template actions in scalar
+// keys and values.
+func (p *Parser) renderNode(node *yaml.Node, data map[string]interface{}, saved []string) error {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, child := range node.Content {
+			if err := p.renderNode(child, data, saved); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if err := p.renderNode(node.Content[i], data, saved); err != nil {
+				return err
+			}
+			if err := p.renderNode(node.Content[i+1], data, saved); err != nil {
+				return err
+			}
+		}
+	case yaml.ScalarNode:
+		restored := restoreTemplates(node.Value, saved)
+		rendered, err := p.render(restored, data)
+		if err != nil {
+			return err
+		}
+		node.Value = rendered
+	}
+	return nil
 }
 
 // getUserDataMap retrieves current user information.

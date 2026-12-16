@@ -127,3 +127,30 @@ commands:
 		})
 	}
 }
+
+func TestParseVarsShellOutputDoesNotAlterYAML(t *testing.T) {
+	config, err := parseConfigText(t, `
+vars:
+  TRICKY:
+    sh: |
+      printf 'line1\nline2: "quoted"'
+commands:
+  show:
+    - ["echo", "{{.TRICKY}}", "after"]
+sync_steps:
+  - cmd: ["echo", "{{.TRICKY}}"]
+    sources: ["src"]
+    targets: ["dst"]
+`)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	want := "line1\nline2: \"quoted\""
+	got := config.Commands["show"][0]
+	if got[1] != want || got[2] != "after" {
+		t.Fatalf("command expansion = %#v, want value %q followed by after", got, want)
+	}
+	if len(config.SyncSteps) != 1 || config.SyncSteps[0].Cmd[1] != want {
+		t.Fatalf("sync step expansion = %+v", config.SyncSteps)
+	}
+}
