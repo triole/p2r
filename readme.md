@@ -3,6 +3,7 @@
 <!-- toc -->
 - [Synopsis](#synopsis)
 - [Config example](#config-example)
+- [Variables](#variables)
 - [Sync step hooks](#sync-step-hooks)
 - [Help](#help)
 <!-- /toc -->
@@ -15,7 +16,7 @@ A very simple and basic tool helping to synchronise and push files to remote mac
 
 ```go mdox-exec="tail -n +2 examples/p2r.yaml"
 vars:
-  # Var names are case-insensitive: HOST, host and Host refer to the same value.
+  # Var names are case-sensitive: HOST and host are different variables.
   HOST: remote_machine
   TIMESTAMP:
     sh: date +%Y-%m-%d
@@ -33,8 +34,8 @@ sync_steps:
       - "{{.HOME}}/"
       - "{{.CONFDIR}}/"
     targets:
-      - "{{.host}}:/etc/target1/"
-      - "{{.Host}}:/etc/target2/"
+      - "{{.HOST}}:/etc/target1/"
+      - "{{.HOST}}:/etc/target2/"
       - "{{.HOST}}:/etc/target3/"
     precmd:
       run_on: push
@@ -55,7 +56,7 @@ commands:
   pre_sync:
     - ["echo", "starting sync"]
   post_sync:
-    - ["echo", "sync finished on {{.timestamp}}"]
+    - ["echo", "sync finished on {{.TIMESTAMP}}"]
   update:
     - ["scp", "{{.HOME}}/whatever/file", "{{.HOST}}:/etc/whatever/"]
   ls:
@@ -63,6 +64,22 @@ commands:
   status:
     - ["ssh", "{{.HOST}}", "df", "-h"]
 ```
+
+## Variables
+
+Top-level `vars` define values that can be referenced throughout the config
+using `{{.NAME}}`:
+
+```yaml
+vars:
+  HOST: remote_machine
+  TIMESTAMP:
+    sh: date +%Y-%m-%d
+```
+
+Scalar values are used as strings. A map value with `sh` runs the shell command
+and uses its trimmed stdout. Variable names are case-sensitive: `HOST` and
+`host` are distinct variables.
 
 ## Sync step hooks
 

@@ -1,6 +1,6 @@
 ---
 vars:
-  # var names are case-insensitive: HOST, host and Host refer to the same value
+  # var names are case-sensitive: HOST and host are different variables
   HOST: remote_machine
   TIMESTAMP:
     sh: date +%Y-%m-%d
@@ -18,8 +18,8 @@ sync_steps:
       - "{{.HOME}}/"
       - "{{.CONFDIR}}/"
     targets:
-      - "{{.host}}:/etc/target1/"
-      - "{{.Host}}:/etc/target2/"
+      - "{{.HOST}}:/etc/target1/"
+      - "{{.HOST}}:/etc/target2/"
       - "{{.HOST}}:/etc/target3/"
     precmd:
       run_on: push
@@ -40,7 +40,7 @@ commands:
   pre_sync:
     - ["echo", "starting sync"]
   post_sync:
-    - ["echo", "sync finished on {{.timestamp}}"]
+    - ["echo", "sync finished on {{.TIMESTAMP}}"]
   update:
     - ["scp", "{{.HOME}}/whatever/file", "{{.HOST}}:/etc/whatever/"]
   ls:

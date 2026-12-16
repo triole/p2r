@@ -78,21 +78,22 @@ commands:
 	}
 }
 
-func TestParseVarsKeysCaseInsensitive(t *testing.T) {
+func TestParseVarsAreCaseSensitive(t *testing.T) {
 	config, err := parseConfigText(t, `
 vars:
-  HOSTNAME: example-host
+  HOST: upper-host
+  host: lower-host
   DERIVED:
-    sh: echo "{{.hostname}}-derived"
+    sh: echo "{{.HOST}}-derived"
 commands:
   show:
-    - ["echo", "{{.hostname}}", "{{.HOSTNAME}}", "{{.HostName}}", "{{.derived}}", "{{.DERIVED}}"]
+    - ["echo", "{{.HOST}}", "{{.host}}", "{{.DERIVED}}", '{{ printf "%s" "example.COM" }}']
 `)
 	if err != nil {
 		t.Fatalf("Parse() error: %v", err)
 	}
 	got := config.Commands["show"][0]
-	want := []string{"echo", "example-host", "example-host", "example-host", "example-host-derived", "example-host-derived"}
+	want := []string{"echo", "upper-host", "lower-host", "upper-host-derived", "example.COM"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("expanded command = %v, want %v", got, want)
 	}

@@ -67,10 +67,7 @@ func (p *Parser) Parse() (ConfigContent, error) {
 	return config, nil
 }
 
-var (
-	templateActionPattern = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
-	templateFieldPattern  = regexp.MustCompile(`\.[A-Za-z_][A-Za-z0-9_]*`)
-)
+var templateActionPattern = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 
 // rawVarsDoc extracts only the top-level vars node. Templates are masked before
 // unmarshalling so quoted or unquoted template expressions elsewhere in the
@@ -183,24 +180,12 @@ func (p *Parser) templateData(vars map[string]string) map[string]interface{} {
 	}
 	for key, value := range vars {
 		data[key] = value
-		data[strings.ToLower(key)] = value
 	}
 	return data
 }
 
-// normalizeTemplateFields lowercases field references in template actions so
-// var lookups are case insensitive.
-func normalizeTemplateFields(content string) string {
-	return templateActionPattern.ReplaceAllStringFunc(content, func(action string) string {
-		return templateFieldPattern.ReplaceAllStringFunc(action, func(field string) string {
-			return strings.ToLower(field)
-		})
-	})
-}
-
 // render executes a Go text template with the provided data.
 func (p *Parser) render(content string, data map[string]interface{}) (string, error) {
-	content = normalizeTemplateFields(content)
 	tmpl, err := template.New("conf").Parse(content)
 	if err != nil {
 		return "", err
