@@ -14,8 +14,8 @@ type SyncStep struct {
 	Cmd     []string `yaml:"cmd"`
 	Sources []string `yaml:"sources"`
 	Targets []string `yaml:"targets"`
-	PreCmd  string   `yaml:"precmd"`
-	PostCmd string   `yaml:"postcmd"`
+	PreCmd  []string `yaml:"precmd"`
+	PostCmd []string `yaml:"postcmd"`
 }
 
 // ExecCommand represents a command to be executed.

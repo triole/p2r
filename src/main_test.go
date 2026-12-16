@@ -204,12 +204,13 @@ func TestBuildSyncCommandsPreAndPostOrder(t *testing.T) {
 				Cmd:     []string{"rsync", "-av"},
 				Sources: []string{"src"},
 				Targets: []string{"dst"},
-				PreCmd:  "pre",
-				PostCmd: "post",
+				PreCmd:  []string{"pre", "pre3"},
+				PostCmd: []string{"post"},
 			},
 		},
 		Commands: map[string][][]string{
 			"pre":  {{"echo", "pre1"}, {"echo", "pre2"}},
+			"pre3": {{"echo", "pre3"}},
 			"post": {{"echo", "post"}},
 		},
 	}
@@ -221,6 +222,7 @@ func TestBuildSyncCommandsPreAndPostOrder(t *testing.T) {
 	want := [][]string{
 		{"echo", "pre1"},
 		{"echo", "pre2"},
+		{"echo", "pre3"},
 		{"rsync", "-av", "src", "dst"},
 		{"echo", "post"},
 	}
@@ -242,9 +244,9 @@ func TestBuildSyncCommandsUnknownReferencedCommand(t *testing.T) {
 			Targets: []string{"dst"},
 		}
 		if field == "precmd" {
-			step.PreCmd = "missing"
+			step.PreCmd = []string{"missing"}
 		} else {
-			step.PostCmd = "missing"
+			step.PostCmd = []string{"missing"}
 		}
 		content := conf.ConfigContent{SyncSteps: conf.SyncSteps{step}}
 		if _, err := buildSyncCommands(content, ActionPush); err == nil {
@@ -265,8 +267,8 @@ func TestRunPushExecutesPreAndPostCommands(t *testing.T) {
 		"  - cmd: [\"" + shell + "\", \"-c\", \"echo sync >> " + orderPath + "\"]\n" +
 		"    sources: [src]\n" +
 		"    targets: [dst]\n" +
-		"    precmd: before\n" +
-		"    postcmd: after\n" +
+		"    precmd: [before]\n" +
+		"    postcmd: [after]\n" +
 		"commands:\n" +
 		"  before:\n" +
 		"    - [\"" + shell + "\", \"-c\", \"echo pre >> " + orderPath + "\"]\n" +

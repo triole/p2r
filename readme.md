@@ -30,8 +30,11 @@ sync_steps:
       - remote_machine:/etc/target1/
       - remote_machine:/etc/target2/
       - remote_machine:/etc/target3/
-    precmd: pre_sync
-    postcmd: post_sync
+    precmd:
+      - pre_sync
+      - status
+    postcmd:
+      - post_sync
   - cmd: ["scp", "-rp"]
     sources:
       - "{{.CONFDIR}}/"

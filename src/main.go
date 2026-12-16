@@ -147,10 +147,10 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 	var commands []conf.ExecCommand
 
 	for i, step := range configContent.SyncSteps {
-		if step.PreCmd != "" {
-			pre, err := referencedCommands(configContent, step.PreCmd)
+		for _, name := range step.PreCmd {
+			pre, err := referencedCommands(configContent, name)
 			if err != nil {
-				return nil, fmt.Errorf("sync step %d precmd: %w", i, err)
+				return nil, fmt.Errorf("sync step %d precmd %q: %w", i, name, err)
 			}
 			commands = append(commands, pre...)
 		}
@@ -177,10 +177,10 @@ func buildSyncCommands(configContent conf.ConfigContent, action string) ([]conf.
 			}
 		}
 
-		if step.PostCmd != "" {
-			post, err := referencedCommands(configContent, step.PostCmd)
+		for _, name := range step.PostCmd {
+			post, err := referencedCommands(configContent, name)
 			if err != nil {
-				return nil, fmt.Errorf("sync step %d postcmd: %w", i, err)
+				return nil, fmt.Errorf("sync step %d postcmd %q: %w", i, name, err)
 			}
 			commands = append(commands, post...)
 		}
